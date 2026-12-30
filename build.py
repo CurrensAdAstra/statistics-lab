@@ -123,11 +123,23 @@ def parse_week(path):
 
 
 def parse_review(lines, name):
-    r = {"points": [], "task": "", "quiz": []}
-    part = None
+    r = {"points": [], "task": "", "quiz": [], "deep_title": "", "deep": [], "myths": [], "more": []}
+    part, block = None, None
     for line in lines:
+        if part == "깊이 보기" and line.strip() == "```":   # 식을 줄 그대로 보여 주는 울타리
+            if block is None:
+                block = []
+            else:
+                r["deep"].append(("pre", "\n".join(block)))
+                block = None
+            continue
+        if block is not None:
+            block.append(line)
+            continue
         if line.startswith("### "):
             part = line[4:].strip()
+            if part.startswith("깊이 보기"):
+                part, _, r["deep_title"] = (x.strip() for x in part.partition("·"))
             continue
         s = line.strip()
         if not s:
@@ -136,13 +148,20 @@ def parse_review(lines, name):
             r["points"].append(s[2:])
         elif part == "제출 실습":
             r["task"] = (r["task"] + " " + s).strip()
-        elif part == "확인 문제":
+        elif part == "깊이 보기":
+            r["deep"].append(("p", s))
+        elif part == "흔한 오해" and s.startswith("- "):
+            r["myths"].append(s[2:])
+        elif part in ("확인 문제", "심화 문제"):
+            quiz = r["quiz" if part == "확인 문제" else "more"]
             if s.startswith("Q:"):
-                r["quiz"].append([s[2:].strip(), ""])
-            elif s.startswith("A:") and r["quiz"]:
-                r["quiz"][-1][1] = s[2:].strip()
-            elif r["quiz"]:
-                r["quiz"][-1][1] += " " + s
+                quiz.append([s[2:].strip(), ""])
+            elif s.startswith("A:") and quiz:
+                quiz[-1][1] = s[2:].strip()
+            elif quiz:
+                quiz[-1][1] += " " + s
+    if block is not None:
+        raise ValueError(f"{name}: 깊이 보기의 울타리가 닫히지 않았다")
     if not (r["points"] and r["task"] and r["quiz"]):
         raise ValueError(f"{name}: review 에 핵심 정리·제출 실습·확인 문제가 모두 있어야 한다")
     return r
@@ -389,9 +408,19 @@ def render_week(w, weeks, k):
 
     # 정리
     r = w["review"]
+    def questions(items):
+        return "\n".join(f"      <details><summary>{j + 1}. {inline(q)}</summary><p>{inline(a)}</p></details>"
+                         for j, (q, a) in enumerate(items))
     points = "\n".join(f"        <li>{inline(p)}</li>" for p in r["points"])
-    quiz = "\n".join(
-        f"      <details><summary>{j + 1}. {inline(q)}</summary><p>{inline(a)}</p></details>" for j, (q, a) in enumerate(r["quiz"]))
+    quiz = questions(r["quiz"])
+    extra = ""
+    if r["deep"]:
+        extra += f"\n      <h2>깊이 보기 · {inline(r['deep_title'])}</h2>\n" + "\n".join(
+            f"      <pre><code>{esc(t)}</code></pre>" if k == "pre" else f"      <p>{inline(t)}</p>" for k, t in r["deep"])
+    if r["myths"]:
+        extra += "\n      <h2>흔한 오해</h2>\n      <ul>\n" + "\n".join(f"        <li>{inline(m)}</li>" for m in r["myths"]) + "\n      </ul>"
+    if r["more"]:
+        extra += "\n      <h2>심화 문제</h2>\n" + questions(r["more"])
     if k + 1 < len(weeks):
         nxt = f'<a class="btn primary next" href="{weeks[k + 1]["id"]}.html">{weeks[k + 1]["n"]}주차 →</a>'
     else:
@@ -405,7 +434,7 @@ def render_week(w, weeks, k):
       <h2>제출 실습</h2>
       <p>{inline(r['task'])}</p>
       <h2>확인 문제</h2>
-{quiz}
+{quiz}{extra}
     </article>
     <nav class="step-foot" aria-label="이전·다음"><a class="btn prev" href="{pages[-2][0]}">← {pages[-2][1]}</a>{nxt}</nav>"""
     out[pages[-1][0]] = page(f"{w['n']}주차 정리 — {SITE}", weeks, body, w["id"])
